@@ -11,7 +11,7 @@
     "manifest_url": "@OTA_BASE_URL@/ota/@OTA_CHANNEL@/latest.json"
   },
   "install": {
-    "prefer_streaming": true,
+    "prefer_streaming": @OTA_PREFER_STREAMING@,
     "nbd_probe_paths": ["/sys/module/nbd", "/dev/nbd0"],
     "timeout_sec": 1800,
     "download_timeout_sec": 1200,
