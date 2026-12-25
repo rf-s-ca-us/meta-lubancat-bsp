@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * 野火 LubanCat-1IO —— 底板公共硬件片段（被各外设变体 .dts 引用）
+ *
+ * 以 Rockchip 公版 EVB2 为底,只覆盖实测到的板级差异。
+ * 差异值来自板子上运行中的官方系统设备树(/sys/firmware/fdt 导出后反编译),
+ * 不是照原理图猜,也不是抄主线 rk3566-lubancat-1.dts —— 那份是一体板
+ * LubanCat 1 的,四项关键值与本板全不同。
+ */
+
+#include "rk3566-evb2-lp4x-v10.dtsi"
+#include "rk3568-linux.dtsi"
+#include <dt-bindings/display/drm_mipi_dsi.h>
+#include <dt-bindings/display/rockchip_vop.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/pinctrl/rockchip.h>
+
+/ {
+	model = "EmbedFire LubanCat-1IO";
+	compatible = "embedfire,lubancat-1io", "rockchip,rk3566";
+};
+
+&vp0 {
+	cursor-win-id = <ROCKCHIP_VOP2_CLUSTER0>;
+};
+
+/*
+ * 千兆网口。EVB2 与本板同为 gmac1 + rgmii + gmac1m1 引脚组,但四项不同:
+ *
+ *                  EVB2              本板(实测)
+ *   复位 GPIO      gpio3 RK_PC2      gpio0 RK_PA6
+ *   复位时序 us    0/20000/100000    0/100000/100000
+ *   tx_delay       0x4f              0x16
+ *   rx_delay       0x25              0x06
+ *   引脚组         无 level 后缀     level3 / level2 变体
+ *
+ * 复位引脚错则 PHY 根本不上电,延时错则协商上了也丢包 —— 所以这不是调优,
+ * 是能不能联网的前提。
+ *
+ * PHY 节点不覆盖:EVB2 的 &mdio1/phy@0 是地址 0 + ethernet-phy-ieee802.3-c22,
+ * 与本板一致。本板实际芯片是 JL2xxx,官方 dts 里带 jl2xxx,led-* 两条厂商属性,
+ * 但本内核 drivers/net/phy 下查无 jl2xxx 驱动,搬过来也没人读,故不搬。
+ * 通用 c22 驱动足以协商与收发,厂商特性(LED 行为等)没有。**待实机验证**
+ *
+ * local-mac-address 故意不写:那是这块板独有的设备身份,公开仓不放,
+ * 换板子也会错。留给 u-boot / 内核自行分配。
+ */
+&gmac1 {
+	snps,reset-gpio = <&gpio0 RK_PA6 GPIO_ACTIVE_LOW>;
+	snps,reset-delays-us = <0 100000 100000>;
+
+	pinctrl-0 = <&gmac1m1_miim
+		     &gmac1m1_tx_bus2_level3
+		     &gmac1m1_rx_bus2
+		     &gmac1m1_rgmii_clk_level2
+		     &gmac1m1_rgmii_bus_level3>;
+
+	tx_delay = <0x16>;
+	rx_delay = <0x06>;
+};
+
+/*
+ * EVB2 把 GPIO0_A6 当 USB 5V host 使能,以 gpio 和 pinmux(vcc5v0_host_en)
+ * 两种身份占住它,又是 regulator-always-on,开机就占死不放。而本板这根脚是
+ * GMAC1_RSTn —— EBF410160_SCH 与 EBF410159_SCH 两份原理图都标同一个网名。
+ * 于是 gmac1 申请复位脚只能拿到 -EBUSY,MDIO 注册失败,网口连出现都不出现。
+ *
+ * 与此同时,本板外置 USB-A 口的 5V VBUS 由两颗独立 MT9700 限流开关控制
+ * (EBF410160_SCH 第 13 页 "USB PORT / HOST Power"):
+ *   - U21 (J20A/J20B 双层 USB 2.0): USB20_HOST_PWR_EN = GPIO3_A1,高有效
+ *   - U23 (J18A/J18B USB 3.0+2.0):  USB30_HOST_PWR_EN = GPIO4_C3,高有效
+ *
+ * 板载 CH334F Hub(1a86:8091)由 VDD_3V3 供电、RTL8821CU 由 GPIO0_D5 供电,
+ * 所以原先只删掉 GPIO0_A6 时这两者仍能枚举,但全部 4 个外置 USB-A 口 VBUS 为 0V。
+ * 另外 EVB2 的 &rk809_sound 把 GPIO3_A1 占作 hp-det 输入脚(且挂了 hp_det pinctrl),
+ * 必须一并解除,否则 vcc5v0_host 无法申请 GPIO3_A1。
+ *
+ * 实机验证过(108-2e6555ca):unbind rk809-sound 后通过 sysfs 将 gpio97(GPIO3_A1)
+ * 与 gpio147(GPIO4_C3) 拉高,插在 USB-A 口的 OV9732(0bda:5844) 立即枚举为 /dev/video18。
+ */
+&rk809_sound {
+	/delete-property/ hp-det-gpio;
+	/delete-property/ pinctrl-names;
+	/delete-property/ pinctrl-0;
+};
+
+&vcc5v0_host {
+	gpio = <&gpio3 RK_PA1 GPIO_ACTIVE_HIGH>;
+	enable-active-high;
+	/delete-property/ pinctrl-names;
+	/delete-property/ pinctrl-0;
+};
+
+/*
+ * EVB2 那份 wireless-wlan 描述的是 AP6398S(Broadcom,走 SDIO),本板是
+ * TL8821CUB(Realtek RTL8821CU,走 USB,枚举出来是 0bda:c820)。两项都不对:
+ *
+ *                      EVB2                          本板(实测)
+ *   wifi_chip_type     ap6398s                       TL8821CUB
+ *   WIFI,poweren_gpio  <&gpio0 9 0> 即 GPIO0_B1      GPIO0_D5
+ *
+ * 这个节点走的是 wlan-platdata → bcmdhd 的上电时序,对一个 USB 部件没有意义,
+ * 所以关掉它,电源单独用一个常开固定稳压器给。
+ */
+&wireless_wlan {
+	status = "disabled";
+};
+
+/ {
+	/*
+	 * 3V3_WLAN 由 Q7(AO3407,P-MOS)开关:源极 VDD_3V3、漏极 3V3_WLAN,栅极
+	 * 经 R127 10K 上拉到 VDD_3V3、经 R128 510R 接 GPIO0_D5。栅极默认被拉高
+	 * 即断电,拉低才导通 —— 所以是低有效,不是 Rockchip 常见的高有效。
+	 * (EBF410160_SCH 第 12 页 "WLAN Power")
+	 *
+	 * 实机验证过:sysfs 把 gpio29 拉低,模块立刻在 EHCI 上枚举:
+	 *   usb 5-1: New USB device found, idVendor=0bda, idProduct=c820
+	 *   Bluetooth: hci0: RTL: examining ... lmp_subver=8821
+	 */
+	vcc3v3_wlan: vcc3v3-wlan-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc3v3_wlan";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+		regulator-boot-on;
+		gpio = <&gpio0 RK_PD5 GPIO_ACTIVE_LOW>;
+	};
+
+	/*
+	 * J18A/J18B(USB 3.0 + USB 2.0 双层母座)5V VBUS 开关 U23(MT9700,2A 限流)。
+	 * EN 引脚接 USB30_HOST_PWR_EN = GPIO4_C3,高有效。(EBF410160_SCH 第 13 页)
+	 */
+	vcc5v0_usb30_host: vcc5v0-usb30-host-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc5v0_usb30_host";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		regulator-always-on;
+		regulator-boot-on;
+		enable-active-high;
+		gpio = <&gpio4 RK_PC3 GPIO_ACTIVE_HIGH>;
+		vin-supply = <&vcc5v0_usb>;
+	};
+};

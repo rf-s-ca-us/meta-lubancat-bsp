@@ -1,0 +1,46 @@
+{
+  "socket_path": "/run/ota-device/otad.sock",
+  "state_file": "/run/ota-device/state.json",
+  "data_dir": "/var/lib/containers/ota",
+  "version_file": "/etc/ota-version",
+  "rauc_system_conf": "/etc/rauc/system.conf",
+  "auto_poll": {
+    "enabled": @OTA_AUTO_POLL@,
+    "boot_delay_sec": 300,
+    "interval_sec": 900,
+    "manifest_url": "@OTA_BASE_URL@/ota/@OTA_CHANNEL@/latest.json"
+  },
+  "install": {
+    "prefer_streaming": true,
+    "nbd_probe_paths": ["/sys/module/nbd", "/dev/nbd0"],
+    "timeout_sec": 1800,
+    "download_timeout_sec": 1200,
+    "pre_reboot_cmd": "systemctl stop vps1-reverse-ssh.service >/dev/null 2>&1 || true"
+  },
+  "selfcheck": {
+    "retry_max": 3,
+    "retry_wait_sec": 30,
+    "checks": [
+      {
+        "name": "link",
+        "cmd": "([ -e /sys/class/net/end1 ] && [ \"$(cat /sys/class/net/end1/operstate 2>/dev/null)\" != \"down\" ]) || { for d in /sys/class/net/*/wireless; do [ -e \"$d\" ] || continue; ifc=$(basename \"$(dirname \"$d\")\"); [ \"$(cat \"/sys/class/net/$ifc/operstate\" 2>/dev/null)\" != \"down\" ] && exit 0; done; exit 1; }"
+      },
+      {
+        "name": "inet",
+        "cmd": "ping -c2 -W3 223.5.5.5 >/dev/null 2>&1"
+      },
+      {
+        "name": "dns",
+        "cmd": "ping -c2 -W3 www.baidu.com >/dev/null 2>&1"
+      },
+      {
+        "name": "ntp",
+        "cmd": "timedatectl show -p NTPSynchronized --value 2>/dev/null | grep -qx yes"
+      },
+      {
+        "name": "container",
+        "cmd": "podman info 2>/dev/null | grep -q overlay"
+      }
+    ]
+  }
+}

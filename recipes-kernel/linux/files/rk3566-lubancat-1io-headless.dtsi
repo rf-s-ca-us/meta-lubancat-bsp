@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/* LubanCat-1IO 无头变体（关闭 HDMI、DSI0 与 DSI1 全部显示管线）。 */
+
+&hdmi { status = "disabled"; };
+&hdmi_in_vp0 { status = "disabled"; };
+&hdmi_in_vp1 { status = "disabled"; };
+&route_hdmi { status = "disabled"; };
+&hdmi_sound { status = "disabled"; };
+
+&dsi0 { status = "disabled"; };
+&dsi0_panel { status = "disabled"; };
+&dsi0_in_vp0 { status = "disabled"; };
+&dsi0_in_vp1 { status = "disabled"; };
+&route_dsi0 { status = "disabled"; };
+&video_phy0 { status = "disabled"; };
+
+&dsi1 { status = "disabled"; };
+&dsi1_panel { status = "disabled"; };
+&dsi1_in_vp0 { status = "disabled"; };
+&dsi1_in_vp1 { status = "disabled"; };
+&route_dsi1 { status = "disabled"; };
+&video_phy1 { status = "disabled"; };
+
+&gt1x { status = "disabled"; };
+&mxc6655xa { status = "disabled"; };
+&wireless_bluetooth { status = "disabled"; };

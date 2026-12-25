@@ -1,0 +1,66 @@
+# lubancat-ab —— 真 A/B 双槽 OTA 布局(从 generic-gptdisk.wks.in 派生)
+#
+# 6 分区真 A/B:boot 与 rootfs 均成对拆成 _a/_b(boot_a/boot_b 各钉死
+# 65536 KiB = 64 MiB,rootfs_a/rootfs_b 各钉死 6729594 KiB),再加独立
+# data 分区(挂 /var/lib/containers)。内核、DTB 与根文件系统随槽原子切换
+# 与自动回滚,不再受共享 boot 空间限制。
+#
+# 槽位识别用分区 UUID 的前缀(root=PARTUUID=614e0000-0000 是短前缀匹配,
+# 阶段 0 实测):
+#   rootfs_a 沿用 ${RK_ROOTDEV_UUID} = 614e0000-0000-…—— vendor dtsi 的
+#     chosen/bootargs 写死了这个短前缀,烧进共享 boot 分区的 DTB 决定默认
+#     从 a 槽起;gen_rkparameter 的 "uuid: rootfs=" 也用同一变量,同源。
+#   rootfs_b 用 61500000-0000-…—— 前缀与 a 不冲突即可,阶段 2 由
+#     u-boot env 的选槽逻辑引用它(BOOT_ORDER 约定,不发明新变量)。
+#   data 有 LABEL=data(--label 设 mkfs 卷标,--use-label 让 wic 写进 fstab
+#     的设备名用 LABEL= 而不是它内部的 /dev/sdaN)→ wic 自动在两个槽的
+#     /etc/fstab 里都写 "LABEL=data /var/lib/containers ext4 …"(wic 对非 /
+#     挂载点分区统一注入,两个 / 槽互不干扰)。升级只换 rootfs,容器镜像
+#     与数据原地存活。
+#
+# ⚠ 分区名必须用下划线(rootfs_a/rootfs_b),不能用连字符:gen_rkupdateimg
+# 按 `*_a`/`*_b` 映射分区名 → 打包镜像,连字符不匹配会把 rootfs 段从
+# update.img 里静默丢掉(2026-09-12 实测:update.img 缩水到 23MB)。
+# 两槽在 update.img 里引用同一份 rootfs.img —— 初始 b 槽 = a 的副本,
+# 这正是 A/B 需要的初始状态。
+#
+# rootfs_a / rootfs_b 的大小钉死,不再跟着 ROOTFS_SIZE 涨。
+# 已经烧进板子的两槽都是 13459188 个 512 字节扇区
+# = 6891104256 字节 = 6729594 KiB。wic 的 --fixed-size 后缀 k/K
+# 是 KiB(sizetype),不是 1000。这个数是分区表的真源:CI 和 image
+# recipe 都从这里读,不另写一份魔法数。
+# 改大:新烧的卡和旧板槽位不一致,旧板装不下新镜像。
+# 改小:旧板的槽还在,但新烧的卡装不下一份顶到旧槽的 bundle。
+# 所以保持这个实测值。镜像里的 rootfs.ext4 必须 ≤ 它;生成时再留
+# 16 MiB,见 image recipe。OTA 打进 bundle 的是 deploy 的那份较小
+# ext4,不是 wic 在槽里另做的一份满槽文件系统。
+# --fixed-size 与 --overhead-factor / --extra-space 互斥,wic 解析期
+# 会直接报错,所以这里不再写那两项。--align 8192 只对齐分区起点。
+#
+# data 尺寸只是镜像内的初始值:parameter.txt 生成时 RK_PARTITION_GROW=1
+# 把最后一个分区标成 grow,RKDevTool 烧录时吃满剩余 eMMC。烧录包不带这块
+# 分区的文件系统字节(烧完可写入范围是 0)。首启
+# lubancat-format-data.service 只在分区名 data 且该范围全为零时 mke2fs,
+# 文件系统跟着分区的实际大小走。不能把 blkid -p 的退出码当成已有文件系统:
+# 空分区也会因分区表项退出 0。WIC 里这份 --fstype ext4 已经格式化过,服务看到
+# LABEL=data 的 ext4 就不动,
+# 所以直接写 WIC 时 data 仍是这里的 2G,不会被首启扩成整盘。
+#
+# env 不占分区:u-boot env 钉在 0x1F8000(见 recipes-bsp/u-boot 的补丁),
+# 落在 idbloader 冗余副本与 uboot 分区(2M 起)之间的实测空隙里,与这里
+# 的分区表互不相扰——前提是首分区起点不早于扇区 4096,uboot --offset 2M
+# 已保证。
+#
+# 注释里别提镜像文件名:rockchip 的 do_fixup_wks 用 grep '[^=]*\.img'
+# 扫全文清理缺失镜像的行,注释里的文件名会被它当成镜像名抓走;名字里带
+# 斜杠的话 sed 直接炸(2026-09-12 实测)。
+
+bootloader --ptable gpt
+part --source rawcopy --sourceparams="file=idblock.img" --align 32 --no-table
+part --source rawcopy --sourceparams="file=uboot.img" --part-name uboot --offset 2M
+part --source rawcopy --sourceparams="file=trust.img" --part-name trust --align 4
+part --source rawcopy --sourceparams="file=boot.img" --part-name boot_a --fixed-size 65536k --align 4096
+part --source rawcopy --sourceparams="file=boot.img" --part-name boot_b --fixed-size 65536k --align 4096
+part / --source rootfs --fstype ${RK_ROOTFS_TYPE} --part-name rootfs_a --uuid ${RK_ROOTDEV_UUID} --mkfs-extraopts "${RK_ROOTFS_EXTRAOPTS}" --fixed-size 6729594k --align 8192
+part / --source rootfs --fstype ${RK_ROOTFS_TYPE} --part-name rootfs_b --uuid ${RK_ROOTDEV_B_UUID} --mkfs-extraopts "${RK_ROOTFS_EXTRAOPTS}" --fixed-size 6729594k --align 8192
+part /var/lib/containers --fstype ext4 --part-name data --label data --use-label --size 2G --align 8192 --fsoptions "defaults,nofail,x-systemd.wants=lubancat-format-data.service,x-systemd.after=lubancat-format-data.service"
