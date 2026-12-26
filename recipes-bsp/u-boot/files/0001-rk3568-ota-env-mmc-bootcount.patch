@@ -2,7 +2,7 @@ From: meta-lubancat A/B OTA
 Subject: [PATCH] rk3568: env 落盘 eMMC + bootcount 安全网(A/B OTA 前置)
 
 为 RAUC A/B 升级补齐 u-boot 侧前提(阶段 0 实测依据见
-yocto-rk3566-docs/plans/ota.md,2026-09-12):
+ota-device-service-docs/plans/ota.md,2026-09-12):
 
 - env 存储选 MMC(stock 默认 ENV_IS_NOWHERE,saveenv 无后端);
   偏移 0x1F8000 = eMMC 实测空隙 [扇区3758,4096) 尾部:Kconfig 默认
