@@ -20,6 +20,8 @@
   "selfcheck": {
     "retry_max": 3,
     "retry_wait_sec": 30,
+    "on_rollback_cmd": "command -v diagctl >/dev/null 2>&1 && diagctl capture --trigger ota-rollback --timeout 10s || true",
+    "on_rollback_timeout_sec": 15,
     "checks": [
       {
         "name": "link",
